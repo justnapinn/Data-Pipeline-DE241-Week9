@@ -1,0 +1,72 @@
+act as a data engineer that will create dag with 4 operators, this is a requirement.
+NYCTaxiTripsPipeline
+Build a pipeline to ingest New York City yellow taxi trip data, clean anomalous fares and coordinates, compute
+trip analytics, and load a star-schema model into MySQL for BI reporting.
+
+1.
+PROMPT: ingest_taxi_data
+You are an Apache Airflow expert. Write a Python function called ingest_taxi_data() that will be used as a
+PythonOperator callable in an Airflow DAG.
+The function should:
+1. Download the NYC Yellow Taxi Trip Records CSV from: "https://data.cityofnewyork.us/resource/t29m-gskq.csv"
+2. Use Python's requests library to stream download the file
+3. Save it locally to /tmp/nyc_taxi_raw.csv
+4. Log the number of rows downloaded using Airflow's logging
+5. Push the file path to XCom so downstream tasks can access it
+6. Handle connection errors with retry logic (3 attempts)
+Return only the function code with proper imports. Use pandas to do a quick row count validation (raise
+an error if file has less than 1000 rows).
+
+2.
+PROMPT: clean_taxi_data
+You are an Apache Airflow expert. Write a Python function called clean_taxi_data(**context) for a
+PythonOperator.
+The function should:
+1. Pull the raw CSV file path from XCom (key="raw_path"
+, task_id="ingest_taxi_data")
+2. Load it with pandas
+3. Apply these cleaning rules:
+- Remove rows where fare_amount <= 0 or fare_amount > 500
+- Remove rows where trip_distance <= 0 or trip_distance > 100 miles
+- Remove rows with invalid pickup/dropoff coordinates (lat must be 40.4-41.0, lon must be -74.3 to -73.5
+for NYC)
+- Drop rows with null values in: fare_amount, trip_distance, tpep_pickup_datetime
+- Parse tpep_pickup_datetime as datetime
+4. Log how many rows were removed at each step
+5. Save cleaned data to /tmp/nyc_taxi_clean.csv
+6. Push cleaned file path to XCom
+
+3.
+PROMPT: transform_taxi_data
+You are an Apache Airflow expert. Write a Python function called transform_taxi_data(**context) for a
+PythonOperator.
+The function should:
+1. Pull the clean CSV path from XCom (key="clean_path"
+, task_id="clean_taxi_data")
+2. Load with pandas and compute these derived features:
+- trip_duration_minutes: difference between pickup and dropoff datetimes
+- speed_mph: trip_distance / (trip_duration_minutes / 60)
+- fare_per_mile: fare_amount / trip_distance
+- pickup_hour: hour extracted from tpep_pickup_datetime
+- pickup_day_of_week: day of week (0=Monday)
+- is_weekend: boolean True if pickup_day_of_week >= 5
+3. Filter out trips with speed_mph > 80 or trip_duration_minutes < 1
+4. Save transformed data to /tmp/nyc_taxi_transformed.csv
+5. Log descriptive statistics for the new columns
+
+4.
+PROMPT: load_taxi_model
+You are an Apache Airflow expert. Write a Python function called load_taxi_model(**context) for a
+PythonOperator.
+The function should:
+1. Pull the transformed CSV path from XCom
+2. Load data with pandas
+3. Connect to MySQL using SQLAlchemy with credentials from Airflow Variables (MYSQL_HOST,
+MYSQL_USER, MYSQL_PASS, MYSQL_DB)
+4. Create and populate these star-schema tables:
+- dim_time: unique hours/days/weekends lookup
+- dim_payment: payment_type dimension
+- fact_trips: grain is one row per trip with FKs to dimensions + measures (fare_amount, trip_distance,
+trip_duration_minutes, speed_mph, fare_per_mile, passenger_count)
+5. Use pandas to_sql with if_exists='replace' and chunked writes (chunksize=1000)
+6. Log row counts for each table after load
